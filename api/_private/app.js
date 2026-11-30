@@ -10181,7 +10181,7 @@ function renderReportsTable() {
                         ${(() => {
                             const tip = getExecutionTooltip(t);
                             return tip
-                                ? `<td title="${_escHtml(tip)}" style="font-size:0.75rem; color:var(--text-secondary); cursor:help;"><span style="border-bottom:1px dotted #94a3b8;">${getExecutionMonths(t)}</span></td>`
+                                ? `<td class="exec-hint" title="${_escHtml(tip)}" style="font-size:0.75rem; color:var(--text-secondary); cursor:help;">${getExecutionMonths(t)}</td>`
                                 : `<td style="font-size:0.75rem; color:var(--text-secondary);">${getExecutionMonths(t)}</td>`;
                         })()}
                         <td><strong>${t.client}</strong>${t.plantName ? `<br><span style="font-size:0.72rem;color:var(--clr-blue);font-weight:600;">📍 ${t.plantName}</span>` : ''}</td>

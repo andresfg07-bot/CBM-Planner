@@ -2674,3 +2674,7 @@ body.calendar-max .calendar-card {
     border-radius: 0 !important; padding: 1rem 1.25rem !important;
 }
 body.calendar-max .modal { z-index: 400; } /* los detalles de una gestión se abren por encima */
+
+/* Reportes históricos: la celda "Mes Ejecutado" se sombrea al pasar el mouse (muestra las fechas en el hint) */
+.data-table td.exec-hint { transition: background-color .15s; }
+.data-table td.exec-hint:hover { background-color: #dbeafe; color: #1e3a8a; }
