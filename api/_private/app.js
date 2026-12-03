@@ -147,6 +147,26 @@ async function loadUserProfile(userId) {
     }
 }
 
+/** El valor del servicio no lo ve el analista (se usa para comisiones, con deducibles). */
+function canSeeBudget() {
+    return currentUserProfile?.role !== 'analyst';
+}
+
+/** Con varios analistas, task.analyst es el texto "A (50%), B (50%)" (así lo deja el modal de la gestión).
+ *  Arrastrar en el calendario lo pisaba con un solo nombre; esto lo vuelve a armar desde las asignaciones. */
+function refreshAnalystLabel(task) {
+    const list = task.analysts_assignment || [];
+    if(list.length > 1) task.analyst = list.map(a => `${a.name} (${a.percentage ?? 0}%)`).join(', ');
+}
+
+/** Analistas de una gestión, uno por línea, con su % cuando son varios.
+ *  analysts_assignment es la fuente de verdad: task.analyst se queda con un solo nombre al mover días. */
+function getAnalystLines(t) {
+    const list = t.analysts_assignment || [];
+    if(list.length > 1) return list.map(a => `${a.name} · ${a.percentage ?? 0}%`);
+    return [list[0]?.name || t.analyst || '—'];
+}
+
 /** Aplica la UI según el rol: oculta/muestra nav, actualiza header, navega a vista por defecto */
 function applyRoleUI() {
     const role = currentUserProfile?.role || 'viewer';
@@ -3769,8 +3789,8 @@ async function confirmMoveDay(taskId, dayIndex) {
             <strong>${task.client}</strong>
             ${task.plantName ? `<div style="font-size:0.75rem;color:#2563eb;font-weight:600;margin-top:1px;">📍 ${task.plantName}</div>` : ''}
             ${task.serviceType ? `<span style="color:#94a3b8;font-size:0.72rem;">${task.serviceType}</span>` : ''}
-            <div style="margin-top:4px;font-size:0.75rem;">👤 ${task.analyst || '—'}</div>
-            <div style="font-size:0.75rem;">💰 $${(task.budget||0).toLocaleString('es-CO')}</div>
+            ${getAnalystLines(task).map((l, i) => `<div style="${i === 0 ? 'margin-top:4px;' : ''}font-size:0.75rem;">👤 ${_escHtml(l)}</div>`).join('')}
+            ${canSeeBudget() ? `<div style="font-size:0.75rem;">💰 $${(task.budget||0).toLocaleString('es-CO')}</div>` : ''}
             <span class="tip-status" style="background:${col}22;color:${col};">${task.status}</span>`;
         t.classList.add('visible');
         moveTip(e);
@@ -4136,6 +4156,7 @@ async function handleCalendarDrop(cell, dragInfo) {
                 const found = task.analysts_assignment.find(a => a.name === targetAnalyst);
                 if (found) { found.isTitular = true; }
             }
+            refreshAnalystLabel(task);
         }
         logActivity(`🚚 Se movió un día de la gestión <strong>${task.client}</strong> al día <strong>${targetDay}</strong>.`, 'assign');
     } else {
@@ -4155,6 +4176,7 @@ async function handleCalendarDrop(cell, dragInfo) {
                 task.analysts_assignment = [{ name: targetAnalyst, isTitular: true, makesReport: true, percentage: 100 }];
             }
         }
+        refreshAnalystLabel(task);
         if (!task.scheduledDays || task.scheduledDays.length === 0) {
             const [yStr, mStr, dStr] = targetDateStr.split('-');
             let loopDate = new Date(parseInt(yStr), parseInt(mStr) - 1, parseInt(dStr));
@@ -5006,7 +5028,9 @@ function openTaskInfoModal(taskId) {
     }
     infoPlantEl.textContent = task.plantName ? `📍 ${task.plantName}` : '';
     infoPlantEl.style.display = task.plantName ? '' : 'none';
-    document.getElementById('infoAnalyst').textContent = task.analyst ? `Analista ${task.analyst}` : 'Sin Asignar';
+    document.getElementById('infoAnalyst').textContent = (task.analysts_assignment?.length > 1)
+        ? formatAnalystDisplay(task)
+        : (task.analyst ? `Analista ${task.analyst}` : 'Sin Asignar');
     
     const equipEl = document.getElementById('infoEquipment');
     if(task.equipment) {
@@ -5019,7 +5043,9 @@ function openTaskInfoModal(taskId) {
         ? task.scheduledDays.map(d => `${d.day}(${d.type === 'field' ? 'P' : 'I'})`).join(', ')
         : 'Aún sin programar';
     document.getElementById('infoDate').textContent = scheduledDaysText;
-    document.getElementById('infoBudget').textContent = task.budget.toLocaleString('es-CO');
+    const infoBudgetEl = document.getElementById('infoBudget');
+    infoBudgetEl.textContent = canSeeBudget() ? (task.budget || 0).toLocaleString('es-CO') : '';
+    if(infoBudgetEl.parentElement) infoBudgetEl.parentElement.style.display = canSeeBudget() ? '' : 'none';
     
     document.getElementById('infoDaysPlanned').textContent = `${task.daysField} Planta / ${task.daysReport} Informe`;
     document.getElementById('infoDaysScheduledCount').textContent = `${task.scheduledDays.length} de ${task.daysField + task.daysReport} días asignados`;
