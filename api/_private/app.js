@@ -11166,7 +11166,7 @@ const _CK_STAGES = [
         id: 'arrive', label: '4. Llegada a A-MAQ', icon: '🏢', a001: 'back',
         items: [
             { id: 'l1', text: 'Bases de las sondas limpias de Loctite y estado físico de los equipos revisado.' },
-            { id: 'l2', text: 'Novedades, daños o pérdidas registrados abajo e informados en el grupo de WhatsApp (o sin novedades).' },
+            { id: 'l2', yesNo: true, text: '¿Hubo novedades, daños o pérdidas en esta medición?', hint: '✔ = hubo novedades (se abre el cuadro para registrarlas abajo e informarlas en el grupo de WhatsApp) · ✖ = sin novedades.' },
             { id: 'l3', text: 'Datos de la medición respaldados en los dos discos duros.' },
             { id: 'l4', text: 'Computador y maletín guardados en el espacio designado.' }
         ],
@@ -11192,7 +11192,7 @@ function _ckProgress(data) {
     const byStage = {};
     _CK_STAGES.forEach(st => {
         let a = 0;
-        st.items.forEach(it => { if(items[it.id]?.s) { a++; if(items[it.id].s === 'fail') fails++; } });
+        st.items.forEach(it => { if(items[it.id]?.s) { a++; if(items[it.id].s === 'fail' || (it.yesNo && items[it.id].s === 'yes')) fails++; } });
         if(st.a001) {
             const ps = _a001PassStatus(data || {}, st.a001);
             if(ps.done) a++;
@@ -11227,6 +11227,19 @@ async function loadTaskChecklists() {
 
 function _ckDraftKey(taskId) { return `ck_draft_${taskId}`; }
 
+/** Las preguntas de sí / no (yesNo) guardan 'yes' (hubo novedades) o 'no'; las respuestas antiguas (✔ / ✖ / N/A) se convierten. */
+function _ckNormalizeYesNo(data) {
+    const hasText = !!String(data.novedades || '').trim();
+    _CK_STAGES.forEach(st => st.items.filter(it => it.yesNo).forEach(it => {
+        const cur = data.items[it.id];
+        if(!cur || !cur.s || cur.s === 'yes' || cur.s === 'no') return;
+        if(cur.s === 'fail') cur.s = 'yes';
+        else if(cur.s === 'ok') cur.s = hasText ? 'yes' : 'no';
+        else delete cur.s;                       // N/A ya no existe en estas preguntas
+        if(!cur.s && !cur.note) delete data.items[it.id];
+    }));
+}
+
 function openTaskChecklist(taskId) {
     const task = tasks.find(t => t.id === taskId);
     if(!task) return;
@@ -11246,6 +11259,7 @@ function openTaskChecklist(taskId) {
     } catch(e) { /* sin acceso a localStorage */ }
 
     state.data.items = state.data.items || {};
+    _ckNormalizeYesNo(state.data);
     _ck = { taskId, ...state, stage: _CK_STAGES[0].id, status: '', readOnly: currentUserProfile?.role === 'viewer' };
     // Abre en la primera etapa con puntos pendientes
     const prog = _ckProgress(_ck.data);
@@ -11513,9 +11527,9 @@ function _ckStageExtras(stageId) {
         html += box('Hora de salida', `<div style="display:flex;flex-wrap:wrap;gap:0.5rem;">${timeBtn('left', 'Salí de planta', '🚪')}</div>`);
     }
 
-    if(stageId === 'arrive') {
+    if(stageId === 'arrive' && (_ck.data.items?.l2?.s === 'yes' || String(_ck.data.novedades || '').trim())) {
         html += box('Novedades, daños o pérdidas', `
-            <textarea rows="3" placeholder="Escribe aquí cualquier daño, pérdida o novedad (o déjalo vacío si no hubo)…" oninput="ckSetText('novedades', this.value)" style="${inputStyle}width:100%;resize:vertical;">${_escHtml(_ck.data.novedades || '')}</textarea>`);
+            <textarea rows="3" placeholder="Describe cada daño, pérdida o novedad…" oninput="ckSetText('novedades', this.value)" style="${inputStyle}width:100%;resize:vertical;">${_escHtml(_ck.data.novedades || '')}</textarea>`);
     }
     return html;
 }
@@ -12185,11 +12199,14 @@ function renderTaskChecklist() {
 
     const itemsHtml = stage.items.map(it => {
         const st = _ck.data.items[it.id] || {};
-        const showNote = st.s === 'fail' || st.note;
+        const showNote = !it.yesNo && (st.s === 'fail' || st.note);
+        const buttons = it.yesNo
+            ? `${btn(it.id, 'yes', '✔', '#15803d', '#dcfce7').replace('<button ', '<button title="Hubo novedades" ')}${btn(it.id, 'no', '✖', '#b91c1c', '#fee2e2').replace('<button ', '<button title="Sin novedades" ')}`
+            : `${btn(it.id, 'ok', '✔', '#15803d', '#dcfce7')}${btn(it.id, 'fail', '✖', '#b91c1c', '#fee2e2')}${btn(it.id, 'na', 'N/A', '#475569', '#e2e8f0')}`;
         return `<div style="padding:0.65rem 0;border-bottom:1px solid #f1f5f9;">
             <div style="display:flex;gap:0.75rem;align-items:flex-start;">
                 <div style="flex:1;font-size:0.85rem;line-height:1.4;">${_escHtml(it.text)}${it.hint ? `<div style="font-size:0.72rem;color:#94a3b8;margin-top:2px;">${_escHtml(it.hint)}</div>` : ''}</div>
-                <div style="display:flex;gap:0.3rem;flex-shrink:0;">${btn(it.id, 'ok', '✔', '#15803d', '#dcfce7')}${btn(it.id, 'fail', '✖', '#b91c1c', '#fee2e2')}${btn(it.id, 'na', 'N/A', '#475569', '#e2e8f0')}</div>
+                <div style="display:flex;gap:0.3rem;flex-shrink:0;">${buttons}</div>
             </div>
             ${showNote ? `<input type="text" value="${_escHtml(st.note || '')}" placeholder="${st.s === 'fail' ? 'Describe la novedad…' : 'Observación (opcional)'}" oninput="ckSetNote('${it.id}', this.value)" style="margin-top:0.4rem;width:100%;padding:0.4rem 0.55rem;border:1px solid ${st.s === 'fail' ? '#fca5a5' : '#cbd5e1'};border-radius:6px;font-size:0.8rem;">` : ''}
         </div>`;
