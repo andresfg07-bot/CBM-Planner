@@ -11546,7 +11546,7 @@ const _A001_DEFAULTS = (() => {
         ...g('Adquisición y energía', ['Cables BNC–BNC', 'Cable atenuador–fuente', 'Cable de alimentación del atenuador', 'Atenuador', 'Fuente del atenuador', 'ASDAQ (C-DAQ y tarjetas)', 'Fuente de alimentación ASDAQ', 'Cable USB acondicionador–Toughbook', 'Laptop', 'Fuente de la laptop']),
         ...g('Accesorios e instalación', ['Base del sensor de referencia', 'Corta picos', 'Extensión eléctrica', 'Cinta reflectiva', 'Marca de paso con fuente (keyphasor)', 'Cable de la marca de paso', 'Multímetro', 'Cinta aislante', 'Bases magnéticas para acelerómetros', 'Llave de expansión', 'Clip metálico para pruebas']),
         ...g('Consumibles', ['Loctite 330', 'Cinta de enmascarar', 'Perillero']),
-        ...g('EPP', ['Casco', 'Tapaoídos', 'Gafas', 'Botas de seguridad', 'Guantes', 'Uniformes'])
+        ...g('EPP', ['Casco', 'Tapaoídos', 'Gafas', 'Botas de seguridad', 'Guantes', 'Uniformes', 'Arnés', 'ATS'])
     ];
     return list.map((d, i) => ({ ...d, id: 'base_' + String(i + 1).padStart(2, '0'), sort_order: i + 1 }));
 })();
