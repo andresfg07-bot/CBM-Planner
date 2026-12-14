@@ -9347,7 +9347,7 @@ function _effMissingSection(rows) {
 // MÓDULO DE REPORTES HISTÓRICOS
 // ══════════════════════════════════════════
 
-let reportFilters    = { analyst: '', client: '', serviceType: '', dateFrom: '', dateTo: '', csatStatus: '' };
+let reportFilters    = { analyst: '', client: '', plant: '', serviceType: '', dateFrom: '', dateTo: '', csatStatus: '' };
 let reportActiveTab  = 'gestiones'; // 'gestiones' | 'csat'
 let reportTimeScope  = 'year';      // 'year' | 'all' | 'months'
 
@@ -9381,6 +9381,107 @@ function setReportTimeScope(scope) {
     else renderReportsTable();
 }
 
+// ── Planta / Sede en los reportes ─────────────────────────────────────────────
+/** Clave de la planta o sede de una gestión (cliente + planta, normalizados). Vacía si no tiene planta. */
+function _reportPlantKey(t) {
+    const p = _svKey(t.plantName);
+    return p ? `${_svKey(cleanClientName(t.client))}||${p}` : '';
+}
+
+/** Plantas / sedes que existen en las gestiones (acotadas al cliente elegido, si hay). */
+function _reportPlantOptions() {
+    const map = new Map();
+    tasks.filter(t => !t.isAbsence && t.plantName).forEach(t => {
+        if(reportFilters.client && !(t.client === reportFilters.client || t.client.includes(reportFilters.client))) return;
+        const key = _reportPlantKey(t);
+        if(!key) return;
+        if(!map.has(key)) map.set(key, { key, plant: t.plantName.trim(), client: cleanClientName(t.client), n: 0 });
+        map.get(key).n++;
+    });
+    return [...map.values()].sort((a, b) => a.client.localeCompare(b.client, 'es') || a.plant.localeCompare(b.plant, 'es'));
+}
+
+function _reportPlantLabel(key) {
+    const o = _reportPlantOptions().find(x => x.key === key) || tasks.map(t => ({ key: _reportPlantKey(t), plant: t.plantName, client: cleanClientName(t.client) })).find(x => x.key === key);
+    return o ? `${o.client} · ${o.plant}` : '';
+}
+
+/** Rellena el selector "Planta / Sede" (según el cliente elegido) y conserva la selección si sigue existiendo. */
+function refreshReportPlantOptions() {
+    const sel = document.getElementById('report-filter-plant');
+    if(!sel) return;
+    const opts = _reportPlantOptions();
+    sel.innerHTML = '<option value="">Todas las plantas / sedes</option>' + opts.map(o =>
+        `<option value="${_escHtml(o.key)}">${_escHtml(reportFilters.client ? o.plant : `${o.client} · ${o.plant}`)} (${o.n})</option>`).join('');
+    if(!opts.some(o => o.key === reportFilters.plant)) reportFilters.plant = '';
+    sel.value = reportFilters.plant;
+}
+
+/** Desde el resumen: filtra por una planta / sede con un clic. */
+function setReportPlant(key) {
+    reportFilters.plant = key || '';
+    const sel = document.getElementById('report-filter-plant');
+    if(sel) sel.value = reportFilters.plant;
+    if(reportActiveTab === 'csat') renderCsatTable(); else renderReportsTable();
+}
+
+/** Último mes en que se hizo algo en la gestión: último día programado o, si no, el mes de facturación. */
+function _reportLastServiceMonth(t) {
+    const dates = (t.scheduledDays || []).map(d => d.date).filter(Boolean).sort();
+    return dates.length ? dates[dates.length - 1].slice(0, 7) : String(t.mesFacturacion || t.period || '');
+}
+
+/** Cuántas gestiones y cuánto se ha facturado, para el cliente o la planta / sede filtrados, con el detalle por planta. */
+function _reportSummaryHTML(data) {
+    if(!reportFilters.client && !reportFilters.plant) return '';
+    const money = v => '$' + Math.round(v).toLocaleString('es-CO');
+    const sum = list => list.reduce((s, t) => s + (parseFloat(t.budget) || 0), 0);
+    const billed = data.filter(t => t.status === 'facturada');
+    const toBill = data.filter(t => t.status === 'ejecutada');
+    const open   = data.filter(t => t.status === 'proyectada' || t.status === 'programada');
+    const months = data.map(_reportLastServiceMonth).filter(Boolean).sort();
+    const title = reportFilters.plant ? _reportPlantLabel(reportFilters.plant) : reportFilters.client;
+    const kpi = (label, value, sub, clr) => `<div class="fin-kpi" ${clr ? `style="--fin-c:${clr};"` : ''}><div class="fin-kpi-l">${label}</div><div class="fin-kpi-v">${value}</div><div class="fin-kpi-s">${sub}</div></div>`;
+
+    // detalle por planta / sede (solo si hay más de una en el resultado)
+    const groups = new Map();
+    data.forEach(t => {
+        const key = _reportPlantKey(t);
+        if(!groups.has(key)) groups.set(key, { key, plant: t.plantName ? t.plantName.trim() : '', client: cleanClientName(t.client), list: [] });
+        groups.get(key).list.push(t);
+    });
+    const manyClients = new Set(data.map(t => cleanClientName(t.client))).size > 1;
+    const rows = [...groups.values()].map(g => ({
+        ...g,
+        total: sum(g.list), billed: sum(g.list.filter(t => t.status === 'facturada')),
+        last: g.list.map(_reportLastServiceMonth).filter(Boolean).sort().pop() || ''
+    })).sort((a, b) => b.total - a.total);
+    const breakdown = groups.size > 1 ? `
+        <table class="data-table" style="font-size:0.8rem;margin:0.75rem 0 0;">
+            <thead><tr><th>Planta / Sede</th><th style="text-align:center;">Gestiones</th><th style="text-align:right;">Facturado</th><th style="text-align:right;">Total</th><th>Último servicio</th></tr></thead>
+            <tbody>${rows.map(r => `<tr ${r.key ? `onclick="setReportPlant('${_escHtml(r.key)}')" style="cursor:pointer;" title="Filtrar por esta planta / sede"` : ''}>
+                <td><strong>${_escHtml(r.plant ? (manyClients ? `${r.client} · ${r.plant}` : r.plant) : (manyClients ? `${r.client} · Sin planta registrada` : 'Sin planta registrada'))}</strong></td>
+                <td style="text-align:center;">${r.list.length}</td>
+                <td style="text-align:right;color:var(--clr-green);font-weight:700;">${money(r.billed)}</td>
+                <td style="text-align:right;">${money(r.total)}</td>
+                <td>${r.last ? formatReportPeriod(r.last) : '—'}</td>
+            </tr>`).join('')}</tbody>
+        </table>` : '';
+
+    return `
+        <div style="padding:1rem 1rem 0.5rem;border-bottom:1px solid #e2e8f0;">
+            <div style="font-size:0.85rem;font-weight:700;margin-bottom:0.6rem;">Resumen: ${_escHtml(title)}</div>
+            <div class="fin-kpis" style="margin-bottom:0;">
+                ${kpi('Veces atendido', String(data.length), data.length === 1 ? 'gestión' : 'gestiones', '')}
+                ${kpi('Facturado', money(sum(billed)), `${billed.length} ${billed.length === 1 ? 'gestión facturada' : 'gestiones facturadas'}`, '#16a34a')}
+                ${kpi('Por facturar', money(sum(toBill)), `${toBill.length} ejecutada${toBill.length !== 1 ? 's' : ''} sin factura`, '#d97706')}
+                ${kpi('Por ejecutar', money(sum(open)), `${open.length} proyectada${open.length !== 1 ? 's' : ''} o programada${open.length !== 1 ? 's' : ''}`, '#3b82f6')}
+                ${kpi('Período', `<span style="font-size:1rem;">${months.length ? `${formatReportPeriod(months[0])}${months[0] !== months[months.length - 1] ? ' → ' + formatReportPeriod(months[months.length - 1]) : ''}` : '—'}</span>`, 'primer y último servicio', '')}
+            </div>
+            ${breakdown}
+        </div>`;
+}
+
 function initReportsView() {
     if(!reportsDefaultApplied) {
         reportsDefaultApplied = true;
@@ -9401,13 +9502,14 @@ function initReportsView() {
         analystSel.value = reportFilters.analyst;
     }
     if(clientSel) {
-        clientSel.innerHTML = '<option value="">Todas las Plantas</option>';
+        clientSel.innerHTML = '<option value="">Todos los clientes</option>';
         dbClients.forEach(c => {
             const n = getClientDisplayName(c);
             clientSel.innerHTML += `<option value="${n}">${n}</option>`;
         });
         clientSel.value = reportFilters.client;
     }
+    refreshReportPlantOptions();
     // Restaurar estado del tab activo y aplicar scope actual
     switchReportTab(reportActiveTab);
     setReportTimeScope(reportTimeScope);
@@ -9415,7 +9517,10 @@ function initReportsView() {
 
 function applyReportFilters() {
     reportFilters.analyst     = document.getElementById('report-filter-analyst').value;
+    const prevClient = reportFilters.client;
     reportFilters.client      = document.getElementById('report-filter-client').value;
+    if(prevClient !== reportFilters.client) refreshReportPlantOptions();   // las plantas dependen del cliente elegido
+    reportFilters.plant       = document.getElementById('report-filter-plant')?.value || '';
     reportFilters.serviceType = document.getElementById('report-filter-service')?.value || '';
     reportFilters.csatStatus  = document.getElementById('report-filter-csat-status')?.value || '';
     // Fechas solo se leen del input cuando el usuario está en modo Meses
@@ -9428,12 +9533,13 @@ function applyReportFilters() {
 }
 
 function clearReportFilters() {
-    reportFilters = { analyst:'', client:'', serviceType:'', dateFrom:'', dateTo:'', csatStatus:'' };
-    ['report-filter-analyst','report-filter-client','report-filter-service',
+    reportFilters = { analyst:'', client:'', plant:'', serviceType:'', dateFrom:'', dateTo:'', csatStatus:'' };
+    ['report-filter-analyst','report-filter-client','report-filter-plant','report-filter-service',
      'report-filter-csat-status'].forEach(id => {
         const el = document.getElementById(id);
         if(el) el.value = '';
     });
+    refreshReportPlantOptions();
     // Volver al scope por defecto
     setReportTimeScope('year');
 }
@@ -9700,6 +9806,9 @@ function getCsatTableData() {
     }
     if(reportFilters.client) {
         data = data.filter(t => t.client === reportFilters.client || t.client.includes(reportFilters.client));
+    }
+    if(reportFilters.plant) {
+        data = data.filter(t => _reportPlantKey(t) === reportFilters.plant);
     }
     if(reportFilters.dateFrom) {
         data = data.filter(t => (t.mesFacturacion || t.period || '') >= reportFilters.dateFrom.substring(0,7));
@@ -10039,6 +10148,9 @@ function getReportData() {
     if(reportFilters.client) {
         data = data.filter(t => t.client === reportFilters.client || t.client.includes(reportFilters.client));
     }
+    if(reportFilters.plant) {
+        data = data.filter(t => _reportPlantKey(t) === reportFilters.plant);
+    }
     if(reportFilters.serviceType) {
         data = data.filter(t => t.serviceType === reportFilters.serviceType);
     }
@@ -10181,7 +10293,7 @@ function renderReportsTable() {
     const thSort = (col, label, extraStyle = '') =>
         `<th onclick="sortReportBy('${col}')" style="cursor:pointer; user-select:none; ${extraStyle}">${label} <span style="font-size:0.75em;">${sortArrow(col)}</span></th>`;
 
-    container.innerHTML = `
+    container.innerHTML = _reportSummaryHTML(data) + `
         <table class="data-table" style="font-size:0.8rem; width:100%;">
             <thead>
                 <tr>
@@ -10346,6 +10458,7 @@ async function exportReportPDF() {
     const filterParts = [];
     if(reportFilters.analyst)     filterParts.push(`Analista: ${reportFilters.analyst}`);
     if(reportFilters.client)      filterParts.push(`Cliente: ${reportFilters.client}`);
+    if(reportFilters.plant)       filterParts.push(`Planta/Sede: ${_reportPlantLabel(reportFilters.plant)}`);
     if(reportFilters.serviceType) filterParts.push(`Servicio: ${reportFilters.serviceType}`);
     if(reportFilters.dateFrom)    filterParts.push(`Desde: ${reportFilters.dateFrom}`);
     if(reportFilters.dateTo)      filterParts.push(`Hasta: ${reportFilters.dateTo}`);

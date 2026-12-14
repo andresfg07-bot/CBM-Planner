@@ -516,9 +516,15 @@
                         </select>
                     </div>
                     <div style="flex:1.5; min-width:200px;">
-                        <label class="filter-label">Planta / Cliente</label><br>
+                        <label class="filter-label">Cliente</label><br>
                         <select id="report-filter-client" onchange="applyReportFilters()" class="filter-select" style="width:100%; margin-top:4px;">
-                            <option value="">Todas las Plantas</option>
+                            <option value="">Todos los clientes</option>
+                        </select>
+                    </div>
+                    <div style="flex:1.5; min-width:200px;">
+                        <label class="filter-label">Planta / Sede</label><br>
+                        <select id="report-filter-plant" onchange="applyReportFilters()" class="filter-select" style="width:100%; margin-top:4px;">
+                            <option value="">Todas las plantas / sedes</option>
                         </select>
                     </div>
                     <!-- Filtro Tipo de Servicio (solo en pestaña Gestiones) -->
