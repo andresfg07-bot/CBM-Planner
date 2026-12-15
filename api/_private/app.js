@@ -484,7 +484,8 @@ function renderNotificationsPanel() {
         'resumen_mensual':     { s:'Resumen mensual',             p:'resúmenes mensuales' },
         'consumible_bajo':     { s:'Consumible por agotarse',     p:'consumibles por agotarse' },
         'deuda_servicio':      { s:'Servicio facturado sin ejecutar', p:'servicios facturados sin ejecutar' },
-        'deuda_saldada':       { s:'Servicio facturado ejecutado',    p:'servicios facturados ejecutados' }
+        'deuda_saldada':       { s:'Servicio facturado ejecutado',    p:'servicios facturados ejecutados' },
+        'novedad_checklist':   { s:'Novedad por revisar',             p:'novedades por revisar' }
     };
 
     let html = '';
@@ -1048,6 +1049,7 @@ function updateCsatBadge() {
 }
 
 function renderMyWorkView() {
+    renderNoveltyPanel('mywork-novelties');
     const container = document.getElementById('mywork-tasks-list');
     const summaryEl = document.getElementById('mywork-summary');
     if (!container) return;
@@ -10671,6 +10673,7 @@ function switchInventoryTab(tab) {
 }
 
 function renderInventoryView() {
+    renderNoveltyPanel('inventory-novelties');
     const container = document.getElementById('inventory-view-container');
     if(!container) return;
     const role = currentUserProfile?.role || 'viewer';
@@ -11640,11 +11643,177 @@ function _ckStageExtras(stageId) {
         html += box('Hora de salida', `<div style="display:flex;flex-wrap:wrap;gap:0.5rem;">${timeBtn('left', 'Salí de planta', '🚪')}</div>`);
     }
 
-    if(stageId === 'arrive' && (_ck.data.items?.l2?.s === 'yes' || String(_ck.data.novedades || '').trim())) {
-        html += box('Novedades, daños o pérdidas', `
-            <textarea rows="3" placeholder="Describe cada daño, pérdida o novedad…" oninput="ckSetText('novedades', this.value)" style="${inputStyle}width:100%;resize:vertical;">${_escHtml(_ck.data.novedades || '')}</textarea>`);
+    if(stageId === 'arrive') {
+        const rows = dbNovelties.filter(n => n.task_id === _ck.taskId);
+        const legacy = String(_ck.data.novedades || '').trim();
+        if(_ck.data.items?.l2?.s === 'yes' || rows.length || legacy) {
+            html += box('Novedades, daños o pérdidas', `
+                ${legacy ? `<div style="font-size:0.78rem;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:0.5rem 0.65rem;margin-bottom:0.5rem;white-space:pre-wrap;"><div style="font-size:0.68rem;font-weight:800;color:#94a3b8;margin-bottom:2px;">REGISTRADAS ANTES COMO TEXTO</div>${_escHtml(legacy)}</div>` : ''}
+                ${rows.map(n => _novRowHtml(n, false)).join('')}
+                ${!rows.length && !legacy ? '<div style="font-size:0.78rem;color:#94a3b8;margin-bottom:0.4rem;">Aún no hay novedades. Agrega una fila por cada ítem con problema: cada una queda como pendiente por revisar para todos los analistas.</div>' : ''}
+                ${_ck.readOnly ? '' : _novFormHtml(_ck.taskId)}`);
+        }
     }
     return html;
+}
+
+// ── Novedades del checklist (una fila por ítem con problema) ──────────────────
+// Viven en inventory_incidents con status: reportada → en_soporte → por_probar → cerrada.
+// Mientras no estén cerradas le aparecen a TODOS los analistas como pendiente por revisar, y
+// cualquier analista puede recibir el ítem reparado, probarlo y guardarlo (queda quién y cuándo).
+let dbNovelties = [];
+const _NOV_STATUS = {
+    reportada:  { label: 'Reportada',             color: '#b45309', bg: '#fef3c7' },
+    en_soporte: { label: 'En soporte',            color: '#7c3aed', bg: '#ede9fe' },
+    por_probar: { label: 'Reparada · por probar', color: '#1d4ed8', bg: '#dbeafe' },
+    cerrada:    { label: 'Probada y guardada',    color: '#15803d', bg: '#dcfce7' }
+};
+const _NOV_TYPE = { 'dañado': '🔧 Dañado', 'perdido': '❌ Perdido', 'otro': '📝 Otra novedad' };
+
+async function loadNovelties() {
+    if(!supabaseClient) return;
+    const { data, error } = await supabaseClient.from('inventory_incidents')
+        .select('*').not('status', 'is', null).order('created_at', { ascending: false }).limit(500);
+    dbNovelties = error ? [] : (data || []);   // sin migrar: simplemente no hay novedades
+}
+
+const _novIsOpen = (n) => !n.resolved_at && n.status !== 'cerrada';
+const _novCanAct = () => ['analyst', 'admin'].includes(currentUserProfile?.role);
+const _novWho = () => currentUserProfile?.analyst_name || currentUserProfile?.display_name || currentUser?.email || 'Desconocido';
+const _novDate = (iso) => iso ? new Date(iso).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+const _novTitle = (n) => n.title || n.note || 'Novedad';
+
+function _novRowHtml(n, showTask) {
+    const st = _NOV_STATUS[n.status] || _NOV_STATUS.reportada;
+    const hist = (n.history || []).map(h => `${_novDate(h.at)} · ${_NOV_STATUS[h.status]?.label || h.status} · ${h.by}${h.note ? ' — ' + h.note : ''}`).join('\n');
+    const btn = (to, label, color) => `<button onclick="novAdvance('${n.id}','${to}')" style="padding:3px 10px;border-radius:7px;border:1.5px solid ${color};background:#fff;color:${color};font-size:0.74rem;font-weight:700;cursor:pointer;">${label}</button>`;
+    const actions = (!_novIsOpen(n) || !_novCanAct()) ? '' : ({
+        reportada:  btn('en_soporte', '🔧 Lo llevé a soporte', '#7c3aed') + btn('por_probar', '✅ Ya está reparado', '#1d4ed8'),
+        en_soporte: btn('por_probar', '↩ Soporte lo devolvió reparado', '#1d4ed8'),
+        por_probar: btn('cerrada', '✔ Probado y guardado', '#15803d') + btn('en_soporte', '✖ No quedó bien · volver a soporte', '#b91c1c')
+    }[n.status] || '');
+    return `<div title="${_escHtml(hist)}" style="background:#fff;border:1px solid #e2e8f0;border-radius:9px;padding:0.5rem 0.7rem;margin-bottom:0.4rem;">
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;">
+            <strong style="font-size:0.85rem;">${_escHtml(_novTitle(n))}</strong>
+            <span style="font-size:0.7rem;color:#64748b;">${_NOV_TYPE[n.type] || ''}</span>
+            <span style="margin-left:auto;font-size:0.7rem;font-weight:800;padding:2px 9px;border-radius:99px;color:${st.color};background:${st.bg};">${st.label}</span>
+        </div>
+        <div style="font-size:0.78rem;color:#334155;margin-top:2px;">${_escHtml(n.note || '')}</div>
+        <div style="font-size:0.7rem;color:#94a3b8;margin-top:2px;">Reportó ${_escHtml(n.reported_by || '—')} · ${_novDate(n.created_at)}${showTask && n.task_label ? ' · ' + _escHtml(n.task_label) : ''}</div>
+        ${actions ? `<div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-top:0.4rem;">${actions}</div>` : ''}
+    </div>`;
+}
+
+function _novFormHtml(taskId) {
+    const items = (dbInventoryItems || []).slice().sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es'));
+    const css = 'padding:0.4rem 0.55rem;border:1px solid #cbd5e1;border-radius:6px;font-size:0.8rem;width:100%;box-sizing:border-box;';
+    return `<button class="btn-outline" onclick="novToggleForm()" style="font-size:0.78rem;padding:3px 12px;margin-top:0.3rem;">+ Agregar novedad</button>
+        <div id="novForm" style="display:none;margin-top:0.5rem;padding:0.6rem;border:1px dashed #cbd5e1;border-radius:8px;gap:0.4rem;flex-direction:column;">
+            <input id="novTitle" type="text" placeholder="¿Qué ítem? (ej. Extensión eléctrica, cable de acelerómetro)" style="${css}">
+            <select id="novItem" onchange="novItemPicked()" style="${css}">
+                <option value="">Ítem del inventario (opcional)</option>
+                ${items.map(i => `<option value="${i.id}">${_escHtml(i.name)}${i.serial_number ? ' · ' + _escHtml(i.serial_number) : ''}</option>`).join('')}
+            </select>
+            <select id="novType" style="${css}">
+                <option value="dañado">🔧 Dañado</option><option value="perdido">❌ Perdido</option><option value="otro">📝 Otra novedad</option>
+            </select>
+            <textarea id="novDesc" rows="2" placeholder="Describe qué pasó (obligatorio)" style="${css}resize:vertical;"></textarea>
+            <button class="btn-primary" onclick="novSubmit('${taskId}')" style="align-self:flex-start;font-size:0.8rem;padding:4px 14px;">Guardar novedad</button>
+        </div>`;
+}
+
+function novToggleForm() {
+    const f = document.getElementById('novForm');
+    if(f) f.style.display = f.style.display === 'none' ? 'flex' : 'none';
+}
+
+function novItemPicked() {
+    const item = dbInventoryItems.find(i => i.id === document.getElementById('novItem')?.value);
+    const t = document.getElementById('novTitle');
+    if(item && t) t.value = item.name + (item.serial_number ? ' · ' + item.serial_number : '');
+}
+
+/** Avisa a todos los analistas (menos a quien hizo el cambio). */
+async function _novNotify(n, title, body) {
+    for(const uid of getUserIdsByRole('analyst')) {
+        if(uid === currentUser?.id) continue;
+        await createNotification({ user_id: uid, type: 'novedad_checklist', title, body, data: { incident_id: n.id, task_id: n.task_id || null }, is_urgent: false });
+    }
+}
+
+function _novRefreshViews() {
+    renderNoveltyPanel('mywork-novelties');
+    renderNoveltyPanel('inventory-novelties');
+    if(_ck) renderTaskChecklist();
+}
+
+async function novSubmit(taskId) {
+    if(!supabaseClient) return;
+    const desc   = document.getElementById('novDesc')?.value.trim();
+    const type   = document.getElementById('novType')?.value || 'dañado';
+    const itemId = document.getElementById('novItem')?.value || '';
+    const title  = document.getElementById('novTitle')?.value.trim();
+    if(!title) { showToast('Indica qué ítem es.', 'error'); return; }
+    if(!desc)  { showToast('Describe qué pasó.', 'error'); return; }
+    const task = tasks.find(t => t.id === taskId);
+    const linkItem = type !== 'otro' && itemId ? itemId : null;   // solo daño/pérdida cambian el estado del inventario
+    const now = new Date().toISOString();
+    const { data, error } = await supabaseClient.from('inventory_incidents').insert({
+        item_id: linkItem, type, note: desc, title, reported_by: _novWho(),
+        task_id: taskId, task_label: task ? _clientLabelForNotif(task) : null,
+        status: 'reportada', history: [{ status: 'reportada', by: _novWho(), at: now }]
+    }).select().single();
+    if(error) { showToast('No se pudo guardar la novedad (¿ya corriste la migración de Supabase?).', 'error'); console.error(error); return; }
+    if(linkItem) await supabaseClient.from('inventory_items').update({ status: type }).eq('id', linkItem);
+    await _novNotify(data, `Nueva novedad: ${title}`, `${_novWho()} reportó ${_NOV_TYPE[type].replace(/^\S+\s/, '').toLowerCase()}${task ? ' en ' + _clientLabelForNotif(task) : ''}. Queda pendiente por revisar.`);
+    await loadNovelties();
+    if(linkItem) await loadInventoryData();
+    showToast('Novedad registrada.', 'success');
+    _novRefreshViews();
+}
+
+async function novAdvance(id, to) {
+    const n = dbNovelties.find(x => x.id === id);
+    if(!n || !supabaseClient) return;
+    let note = '';
+    if(to === 'cerrada') {
+        if(!confirm(`¿Confirmas que probaste "${_novTitle(n)}" y quedó guardado?`)) return;
+    } else {
+        const r = prompt(to === 'en_soporte' ? '¿A quién se lo entregaste en soporte o qué se le va a hacer? (opcional)' : '¿Qué se reparó y quién lo reparó? (opcional)', '');
+        if(r === null) return;
+        note = r.trim();
+    }
+    const entry = { status: to, by: _novWho(), at: new Date().toISOString(), ...(note ? { note } : {}) };
+    const patch = { status: to, history: [...(n.history || []), entry] };
+    if(to === 'cerrada') { patch.resolved_at = entry.at; patch.resolution_note = note || null; }
+    const { error } = await supabaseClient.from('inventory_incidents').update(patch).eq('id', id);
+    if(error) { showToast('No se pudo actualizar la novedad.', 'error'); console.error(error); return; }
+
+    // Al cerrar, el ítem del inventario vuelve a estar disponible (si no tiene otro incidente abierto)
+    if(to === 'cerrada' && n.item_id) {
+        const otherOpen = dbNovelties.some(x => x.id !== id && x.item_id === n.item_id && _novIsOpen(x))
+            || dbInventoryIncidents.some(i => i.id !== id && i.item_id === n.item_id);
+        if(!otherOpen) await supabaseClient.from('inventory_items').update({ status: 'disponible' }).eq('id', n.item_id);
+    }
+    if(to === 'por_probar') await _novNotify(n, `Listo para probar: ${_novTitle(n)}`, `${_novWho()} lo marcó como reparado. Cualquier analista puede probarlo y guardarlo.`);
+    if(to === 'cerrada')    await _novNotify(n, `Novedad cerrada: ${_novTitle(n)}`, `${_novWho()} lo probó y lo guardó.`);
+    await loadNovelties();
+    if(to === 'cerrada' && n.item_id) await loadInventoryData();
+    _novRefreshViews();
+}
+
+/** Panel "Pendientes por revisar": todas las novedades sin cerrar, de cualquier gestión. */
+function renderNoveltyPanel(containerId) {
+    const el = document.getElementById(containerId);
+    if(!el) return;
+    const order = { por_probar: 0, en_soporte: 1, reportada: 2 };
+    const open = dbNovelties.filter(_novIsOpen).sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
+    if(open.length === 0) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div style="background:#fffbeb;border:1px solid #fcd34d;border-left:4px solid #f59e0b;border-radius:10px;padding:0.75rem 1rem;margin-bottom:1.25rem;">
+        <div style="font-weight:800;font-size:0.9rem;color:#92400e;">🧰 Pendientes por revisar — ${open.length} novedad${open.length !== 1 ? 'es' : ''} sin cerrar</div>
+        <div style="font-size:0.76rem;color:#78350f;margin:2px 0 0.6rem;">Cualquier analista puede recibir el ítem reparado, probarlo y guardarlo, aunque no haya sido de su gestión.</div>
+        ${open.map(n => _novRowHtml(n, true)).join('')}
+    </div>`;
 }
 
 // ── Lista A001 (alistamiento / conteo de equipos) ─────────────────────────────
@@ -14530,6 +14699,7 @@ async function initializeApp() {
             loadAllProfiles().catch(() => {});
             if(_svCanResults()) loadSurveyData().then(() => renderDashboardSurveyCard()).catch(() => {});
             loadTaskChecklists().then(() => { if(document.getElementById('view-mywork')?.classList.contains('active-view')) renderMyWorkView(); }).catch(() => {});
+            loadNovelties().then(_novRefreshViews).catch(() => {});
             // Cargar notificaciones propias y correr los chequeos (CSAT vencidos, resumen mensual)
             loadMyNotifications().then(() => runNotificationsCheck()).catch(() => {});
         }
